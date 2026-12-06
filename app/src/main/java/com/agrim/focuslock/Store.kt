@@ -1,6 +1,9 @@
 package com.agrim.focuslock
 
 import android.content.Context
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 data class Phase(val focus: Boolean, val ms: Long, val round: Int)
 
@@ -34,6 +37,7 @@ fun buildPlan(cycles: Boolean, focusMin: Int, breakMin: Int, rounds: Int): List<
 
 object Store {
     private fun p(c: Context) = c.getSharedPreferences("focuslock", Context.MODE_PRIVATE)
+    private fun stats(c: Context) = c.getSharedPreferences("focusstats", Context.MODE_PRIVATE)
 
     private fun getSet(c: Context, key: String): Set<String> =
         HashSet(p(c).getStringSet(key, emptySet()) ?: emptySet())
@@ -74,13 +78,19 @@ object Store {
     }
 
     fun start(c: Context, phases: List<Phase>) {
+        settle(c, true) // close out any old, already-finished session first
+        val now = System.currentTimeMillis()
         p(c).edit()
-            .putLong("start", System.currentTimeMillis())
+            .putLong("start", now)
             .putString("phases", encode(phases))
+            .putLong("credited", now)
             .apply()
     }
 
-    fun stop(c: Context) { p(c).edit().remove("phases").apply() }
+    fun stop(c: Context) {
+        settle(c, true)
+        p(c).edit().remove("phases").remove("credited").apply()
+    }
 
     fun active(c: Context): Boolean {
         val s = session(c) ?: return false
@@ -94,6 +104,7 @@ object Store {
 
     /** Pause blocking for [minutes]; the rest of the current focus block is kept. */
     fun insertBreak(c: Context, minutes: Int) {
+        settle(c, true)
         val s = session(c) ?: return
         val cur = s.cur(System.currentTimeMillis()) ?: return
         if (!cur.phase.focus) return
@@ -107,6 +118,7 @@ object Store {
     }
 
     fun skipBreak(c: Context) {
+        settle(c, true)
         val s = session(c) ?: return
         val cur = s.cur(System.currentTimeMillis()) ?: return
         if (cur.phase.focus) return
@@ -116,4 +128,68 @@ object Store {
         out.addAll(s.phases.subList(cur.index + 1, s.phases.size))
         p(c).edit().putString("phases", encode(out)).apply()
     }
+
+    // ---------------- stats ----------------
+
+    /**
+     * Credits the focus time that has passed since the last call to the daily totals.
+     * Safe to call often. When the session has ended it is counted as completed and cleared.
+     */
+    fun settle(c: Context, force: Boolean = false) {
+        val s = session(c) ?: return
+        val now = System.currentTimeMillis()
+        val wm = p(c).getLong("credited", s.start)
+        val upTo = minOf(now, s.end)
+        val finished = now >= s.end
+        if (!finished && !force && upTo - wm < 5000) return
+
+        if (upTo > wm) {
+            var t = s.start
+            for (ph in s.phases) {
+                val a = t
+                val b = t + ph.ms
+                t = b
+                if (!ph.focus) continue
+                val from = maxOf(a, wm)
+                val to = minOf(b, upTo)
+                if (to > from) addFocus(c, from, to)
+            }
+            p(c).edit().putLong("credited", upTo).apply()
+        }
+
+        if (finished) {
+            val sp = stats(c)
+            val d = Instant.ofEpochMilli(s.end - 1).atZone(ZoneId.systemDefault()).toLocalDate()
+            val k = "s_" + dateKey(d)
+            sp.edit().putInt(k, sp.getInt(k, 0) + 1).apply()
+            p(c).edit().remove("phases").remove("credited").apply()
+        }
+    }
+
+    private fun addFocus(c: Context, from: Long, to: Long) {
+        val sp = stats(c)
+        val ed = sp.edit()
+        val zone = ZoneId.systemDefault()
+        var t = from
+        while (t < to) {
+            val date = Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
+            val nextMidnight = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            val next = minOf(nextMidnight, to)
+            val key = "f_" + dateKey(date)
+            ed.putLong(key, sp.getLong(key, 0L) + (next - t))
+            t = next
+        }
+        ed.apply()
+    }
+
+    fun recordAttempt(c: Context, pkg: String) {
+        val sp = stats(c)
+        val k = "a_" + dateKey(LocalDate.now())
+        sp.edit()
+            .putInt(k, sp.getInt(k, 0) + 1)
+            .putInt("ap_$pkg", sp.getInt("ap_$pkg", 0) + 1)
+            .apply()
+    }
+
+    fun statsMap(c: Context): Map<String, Any?> = stats(c).all
 }

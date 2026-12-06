@@ -152,9 +152,9 @@ fun BigButton(text: String, filled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun Panel(content: @Composable ColumnScope.() -> Unit) {
+fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(CardBg)

@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -87,11 +88,14 @@ fun App() {
     var partial by remember { mutableStateOf(Store.partial(ctx)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var svcOn by remember { mutableStateOf(isServiceOn(ctx)) }
+    val upd = remember { UpdateState() }
+    LaunchedEffect(Unit) { upd.check(ctx, false) }
 
     LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
             svcOn = isServiceOn(ctx)
+            Store.settle(ctx)
             delay(500)
         }
     }
@@ -115,13 +119,19 @@ fun App() {
                     icon = { Icon(Icons.Filled.Menu, null) },
                     label = { Text("Apps") }
                 )
+                NavigationBarItem(
+                    selected = tab == 2,
+                    onClick = { tab = 2 },
+                    icon = { Icon(Icons.Filled.Star, null) },
+                    label = { Text("Stats") }
+                )
             }
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) {
-                FocusScreen(now, svcOn, blocked.size) { tab = 1 }
-            } else {
+                FocusScreen(now, svcOn, blocked.size, upd) { tab = 1 }
+            } else if (tab == 1) {
                 AppsScreen(
                     blocked = blocked,
                     partial = partial,
@@ -143,13 +153,21 @@ fun App() {
                         Store.setPartial(ctx, partial)
                     }
                 )
+            } else {
+                StatsScreen(now)
             }
         }
     }
 }
 
 @Composable
-fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit) {
+fun FocusScreen(
+    now: Long,
+    svcOn: Boolean,
+    blockedCount: Int,
+    upd: UpdateState,
+    goApps: () -> Unit
+) {
     val ctx = LocalContext.current
     var cycles by remember { mutableStateOf(Store.int(ctx, "mode", 0) == 1) }
     var single by remember { mutableIntStateOf(Store.int(ctx, "single_min", 45)) }
@@ -182,6 +200,8 @@ fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit
             )
         }
         Spacer(Modifier.height(20.dp))
+
+        if (cur == null || !strict) UpdateCard(upd)
 
         if (!svcOn) {
             Panel {
@@ -351,6 +371,8 @@ fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit
             Spacer(Modifier.height(12.dp))
             BigButton("Stop session", false) { Store.stop(ctx) }
         }
+        Spacer(Modifier.height(28.dp))
+        VersionRow(upd)
         Spacer(Modifier.height(24.dp))
     }
 }

@@ -13,6 +13,7 @@ class BlockerService : AccessibilityService() {
     private var lastAct = 0L
     private var strikes = 0
     private var strikeStart = 0L
+    private val lastAttempt = HashMap<String, Long>()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -29,6 +30,7 @@ class BlockerService : AccessibilityService() {
         if (rule != null && pkg in Store.partial(this)) {
             partialCheck(rule)
         } else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            noteAttempt(pkg)
             val i = Intent(this, BlockActivity::class.java)
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -38,6 +40,15 @@ class BlockerService : AccessibilityService() {
                 .putExtra("pkg", pkg)
             startActivity(i)
         }
+    }
+
+    /** Counts a blocked try, at most once every 3 seconds per app. */
+    private fun noteAttempt(pkg: String) {
+        val now = SystemClock.uptimeMillis()
+        val last = lastAttempt[pkg]
+        if (last != null && now - last < 3000) return
+        lastAttempt[pkg] = now
+        Store.recordAttempt(this, pkg)
     }
 
     private fun partialCheck(rule: PartRule) {
@@ -60,6 +71,7 @@ class BlockerService : AccessibilityService() {
             strikeStart = now
         }
         strikes++
+        noteAttempt(rule.pkg)
         Toast.makeText(this, "${rule.label} is blocked while you focus", Toast.LENGTH_SHORT).show()
         performGlobalAction(
             if (strikes >= 3) GLOBAL_ACTION_HOME else GLOBAL_ACTION_BACK

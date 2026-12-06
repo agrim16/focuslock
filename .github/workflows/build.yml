@@ -40,4 +40,4 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk FocusLock.apk
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest FocusLock.apk --title "FocusLock (latest build)" --notes "Auto-built from ${{ github.sha }}"
+          gh release create latest FocusLock.apk --title "FocusLock build ${{ github.run_number }}" --notes "build=${{ github.run_number }} sha=${{ github.sha }}"
