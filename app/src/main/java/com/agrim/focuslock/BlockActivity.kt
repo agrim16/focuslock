@@ -76,11 +76,13 @@ fun BlockScreen(name: String, onHome: () -> Unit, onDone: () -> Unit) {
             delay(500)
         }
     }
-    val end = Store.endTime(ctx)
-    val remaining = (end - now).coerceAtLeast(0L)
-    val total = Store.total(ctx).coerceAtLeast(1L)
-    val over = now >= end
-    LaunchedEffect(over) { if (over) onDone() }
+    val session = Store.session(ctx)
+    val cur = if (session != null && now < session.end) session.cur(now) else null
+    val inFocus = cur != null && cur.phase.focus
+    LaunchedEffect(inFocus) { if (!inFocus) onDone() }
+
+    val remaining = cur?.remaining ?: 0L
+    val progress = if (cur != null) remaining.toFloat() / cur.phase.ms else 0f
 
     Column(
         Modifier
@@ -89,7 +91,7 @@ fun BlockScreen(name: String, onHome: () -> Unit, onDone: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Ring(progress = remaining.toFloat() / total, diameter = 240.dp) {
+        Ring(progress = progress, diameter = 240.dp) {
             Icon(Icons.Filled.Lock, null, tint = Accent, modifier = Modifier.size(34.dp))
             Spacer(Modifier.height(8.dp))
             Text(fmt(remaining), fontSize = 44.sp, fontWeight = FontWeight.Bold)

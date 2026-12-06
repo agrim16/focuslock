@@ -76,7 +76,7 @@ suspend fun loadApps(c: Context): List<AppItem> = withContext(Dispatchers.Defaul
                 null
             }
         }
-        .sortedBy { it.name.lowercase() }
+        .sortedWith(compareBy({ Rules.forPkg(it.pkg) == null }, { it.name.lowercase() }))
 }
 
 @Composable
@@ -84,6 +84,7 @@ fun App() {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var blocked by remember { mutableStateOf(Store.blocked(ctx)) }
+    var partial by remember { mutableStateOf(Store.partial(ctx)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var svcOn by remember { mutableStateOf(isServiceOn(ctx)) }
 
@@ -95,7 +96,8 @@ fun App() {
         }
     }
 
-    val locked = Store.endTime(ctx) > now && Store.strict(ctx)
+    val session = Store.session(ctx)
+    val locked = session != null && now < session.end && Store.strict(ctx)
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -120,10 +122,27 @@ fun App() {
             if (tab == 0) {
                 FocusScreen(now, svcOn, blocked.size) { tab = 1 }
             } else {
-                AppsScreen(blocked, locked) { pkg ->
-                    blocked = if (pkg in blocked) blocked - pkg else blocked + pkg
-                    Store.setBlocked(ctx, blocked)
-                }
+                AppsScreen(
+                    blocked = blocked,
+                    partial = partial,
+                    locked = locked,
+                    onToggle = { pkg ->
+                        if (pkg in blocked) {
+                            blocked = blocked - pkg
+                            partial = partial - pkg
+                        } else {
+                            blocked = blocked + pkg
+                            // Instagram / YouTube default to blocking just Reels / Shorts
+                            if (Rules.forPkg(pkg) != null) partial = partial + pkg
+                        }
+                        Store.setBlocked(ctx, blocked)
+                        Store.setPartial(ctx, partial)
+                    },
+                    onMode = { pkg, onlyPart ->
+                        partial = if (onlyPart) partial + pkg else partial - pkg
+                        Store.setPartial(ctx, partial)
+                    }
+                )
             }
         }
     }
@@ -132,13 +151,16 @@ fun App() {
 @Composable
 fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit) {
     val ctx = LocalContext.current
-    var minutes by remember { mutableIntStateOf(Store.lastMinutes(ctx)) }
+    var cycles by remember { mutableStateOf(Store.int(ctx, "mode", 0) == 1) }
+    var single by remember { mutableIntStateOf(Store.int(ctx, "single_min", 45)) }
+    var focusMin by remember { mutableIntStateOf(Store.int(ctx, "focus_min", 25)) }
+    var breakMin by remember { mutableIntStateOf(Store.int(ctx, "break_min", 5)) }
+    var rounds by remember { mutableIntStateOf(Store.int(ctx, "rounds", 4)) }
     var strict by remember { mutableStateOf(Store.strict(ctx)) }
-    val end = Store.endTime(ctx)
-    val active = end > now
-    val remaining = (end - now).coerceAtLeast(0L)
-    val total = Store.total(ctx).coerceAtLeast(1L)
-    val progress = if (active) remaining.toFloat() / total else minutes / 120f
+
+    val session = Store.session(ctx)
+    val cur = if (session != null && now < session.end) session.cur(now) else null
+    val planMin = if (cycles) focusMin else single
 
     Column(
         Modifier
@@ -151,8 +173,11 @@ fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit
         Column(Modifier.fillMaxWidth()) {
             Text("Focus", fontSize = 34.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (active) "Distractions are blocked. Stay with it."
-                else "Block distracting apps for a set time.",
+                when {
+                    cur == null -> "Block distracting apps for a set time."
+                    cur.phase.focus -> "Distractions are blocked. Stay with it."
+                    else -> "Break time. Everything is unblocked."
+                },
                 color = Muted
             )
         }
@@ -175,32 +200,84 @@ fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit
             Spacer(Modifier.height(16.dp))
         }
 
-        Ring(progress, 270.dp) {
-            Text(
-                fmt(if (active) remaining else minutes * 60_000L),
-                fontSize = 52.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(if (active) "remaining" else "session length", color = Muted)
+        if (cur != null && session != null) {
+            val isBreak = !cur.phase.focus
+            val label = when {
+                isBreak -> "break"
+                session.rounds > 1 -> "focus · round ${cur.phase.round} of ${session.rounds}"
+                else -> "remaining"
+            }
+            Ring(
+                cur.remaining.toFloat() / cur.phase.ms,
+                270.dp,
+                if (isBreak) BreakColors else FocusColors
+            ) {
+                Text(fmt(cur.remaining), fontSize = 52.sp, fontWeight = FontWeight.Bold)
+                Text(label, color = Muted)
+            }
+        } else {
+            Ring(planMin / 120f, 270.dp) {
+                Text(fmt(planMin * 60_000L), fontSize = 52.sp, fontWeight = FontWeight.Bold)
+                Text(if (cycles) "per focus round" else "session length", color = Muted)
+            }
         }
         Spacer(Modifier.height(24.dp))
 
-        if (!active) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                listOf(15, 25, 45, 60, 90).forEach { m ->
-                    Pill("${m}m", minutes == m) { minutes = m }
+        if (cur == null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Single timer", !cycles) {
+                    cycles = false
+                    Store.setInt(ctx, "mode", 0)
+                }
+                Pill("Focus + breaks", cycles) {
+                    cycles = true
+                    Store.setInt(ctx, "mode", 1)
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Pill("−5", false) { minutes = (minutes - 5).coerceAtLeast(5) }
-                Text("$minutes min", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Pill("+5", false) { minutes = (minutes + 5).coerceAtMost(240) }
+            Spacer(Modifier.height(14.dp))
+
+            if (!cycles) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    listOf(15, 25, 45, 60, 90).forEach { m ->
+                        Pill("${m}m", single == m) {
+                            single = m
+                            Store.setInt(ctx, "single_min", m)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Panel {
+                    Stepper("Duration", single, 1, 720, 5, " min") {
+                        single = it
+                        Store.setInt(ctx, "single_min", it)
+                    }
+                }
+            } else {
+                Panel {
+                    Stepper("Focus", focusMin, 1, 240, 5, " min") {
+                        focusMin = it
+                        Store.setInt(ctx, "focus_min", it)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Stepper("Break", breakMin, 1, 60, 1, " min") {
+                        breakMin = it
+                        Store.setInt(ctx, "break_min", it)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Stepper("Rounds", rounds, 1, 12, 1, "") {
+                        rounds = it
+                        Store.setInt(ctx, "rounds", it)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val total = buildPlan(true, focusMin, breakMin, rounds).sumOf { it.ms }
+                    Text(
+                        "$rounds ${if (rounds == 1) "round" else "rounds"} · ${fmtDur(total)} total",
+                        color = Muted,
+                        fontSize = 13.sp
+                    )
+                }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
         }
 
         Panel {
@@ -228,7 +305,11 @@ fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("Strict mode", fontWeight = FontWeight.Bold)
-                    Text("No stopping until the timer ends", color = Muted, fontSize = 13.sp)
+                    Text(
+                        "No stopping, no extra breaks until it ends",
+                        color = Muted,
+                        fontSize = 13.sp
+                    )
                 }
                 Switch(
                     checked = strict,
@@ -236,13 +317,13 @@ fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit
                         strict = it
                         Store.setStrict(ctx, it)
                     },
-                    enabled = !active
+                    enabled = cur == null
                 )
             }
         }
         Spacer(Modifier.height(20.dp))
 
-        if (!active) {
+        if (cur == null) {
             BigButton("Start focus", true) {
                 when {
                     blockedCount == 0 -> {
@@ -255,21 +336,33 @@ fun FocusScreen(now: Long, svcOn: Boolean, blockedCount: Int, goApps: () -> Unit
                     }
                     else -> {
                         Store.setStrict(ctx, strict)
-                        Store.start(ctx, minutes)
+                        Store.start(ctx, buildPlan(cycles, planMin, breakMin, rounds))
                     }
                 }
             }
-        } else if (!strict) {
-            BigButton("Stop session", false) { Store.stop(ctx) }
+        } else if (strict) {
+            Text("Strict mode is on. Locked until the session ends.", color = Muted)
         } else {
-            Text("Strict mode is on. Locked until the timer ends.", color = Muted)
+            if (cur.phase.focus) {
+                Pill("☕  Take a $breakMin min break", false) { Store.insertBreak(ctx, breakMin) }
+            } else {
+                BigButton("Skip break", true) { Store.skipBreak(ctx) }
+            }
+            Spacer(Modifier.height(12.dp))
+            BigButton("Stop session", false) { Store.stop(ctx) }
         }
         Spacer(Modifier.height(24.dp))
     }
 }
 
 @Composable
-fun AppsScreen(blocked: Set<String>, locked: Boolean, onToggle: (String) -> Unit) {
+fun AppsScreen(
+    blocked: Set<String>,
+    partial: Set<String>,
+    locked: Boolean,
+    onToggle: (String) -> Unit,
+    onMode: (String, Boolean) -> Unit
+) {
     val ctx = LocalContext.current
     var apps by remember { mutableStateOf<List<AppItem>?>(null) }
     var query by remember { mutableStateOf("") }
@@ -283,6 +376,13 @@ fun AppsScreen(blocked: Set<String>, locked: Boolean, onToggle: (String) -> Unit
             else "${blocked.size} selected to block",
             color = Muted
         )
+        if (!locked) {
+            Text(
+                "Instagram and YouTube can block just Reels / Shorts.",
+                color = Muted,
+                fontSize = 13.sp
+            )
+        }
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = query,
@@ -304,22 +404,39 @@ fun AppsScreen(blocked: Set<String>, locked: Boolean, onToggle: (String) -> Unit
             LazyColumn(Modifier.weight(1f)) {
                 items(shown, key = { it.pkg }) { app ->
                     val checked = app.pkg in blocked
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable(enabled = !locked) { onToggle(app.pkg) }
-                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(
-                            app.icon,
-                            null,
-                            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Text(app.name, Modifier.weight(1f), fontSize = 16.sp)
-                        Switch(checked = checked, onCheckedChange = null, enabled = !locked)
+                    val rule = Rules.forPkg(app.pkg)
+                    val isPartial = app.pkg in partial
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(enabled = !locked) { onToggle(app.pkg) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                app.icon,
+                                null,
+                                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(app.name, Modifier.weight(1f), fontSize = 16.sp)
+                            Switch(checked = checked, onCheckedChange = null, enabled = !locked)
+                        }
+                        if (checked && rule != null) {
+                            Row(
+                                Modifier.padding(start = 62.dp, bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Pill("Whole app", !isPartial) {
+                                    if (!locked) onMode(app.pkg, false)
+                                }
+                                Pill("Only ${rule.label}", isPartial) {
+                                    if (!locked) onMode(app.pkg, true)
+                                }
+                            }
+                        }
                     }
                 }
             }
