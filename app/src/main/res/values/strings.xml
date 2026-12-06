@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">FocusLock</string>
+    <string name="a11y_desc">FocusLock only checks which app is open so it can block the apps you picked while a focus timer is running. It does not read any screen content.</string>
+</resources>
