@@ -1,0 +1,47 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "groups": {
+      "$code": {
+        ".read": true,
+        ".write": true,
+        ".validate": "$code.matches(/^[A-Z0-9]{6}$/)",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30"
+        },
+        "created": {
+          ".validate": "newData.isNumber()"
+        },
+        "members": {
+          "$uid": {
+            ".validate": "$uid.length <= 40 && newData.hasChildren(['name', 'updated'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+            },
+            "updated": {
+              ".validate": "newData.isNumber()"
+            },
+            "total": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "streak": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3650"
+            },
+            "days": {
+              "$d": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1440"
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

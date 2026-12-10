@@ -5,6 +5,7 @@ plugins {
 }
 
 val keystorePath: String? = System.getenv("KEYSTORE_PATH")
+val fbUrl: String = (System.getenv("FB_URL") ?: "").trim().replace("\"", "")
 
 android {
     namespace = "com.agrim.focuslock"
@@ -15,7 +16,8 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.2"
+        versionName = "1.5"
+        buildConfigField("String", "FB_URL", "\"$fbUrl\"")
     }
 
     signingConfigs {
@@ -44,7 +46,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     lint {
         checkReleaseBuilds = false
         abortOnError = false

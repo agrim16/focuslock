@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,8 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -88,8 +91,17 @@ fun App() {
     var partial by remember { mutableStateOf(Store.partial(ctx)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var svcOn by remember { mutableStateOf(isServiceOn(ctx)) }
+    var reload by remember { mutableIntStateOf(0) }
     val upd = remember { UpdateState() }
     LaunchedEffect(Unit) { upd.check(ctx, false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            withContext(Dispatchers.IO) {
+                if (Groups.configured && Groups.inGroup(ctx)) Groups.syncSelf(ctx)
+            }
+            delay(60_000)
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -102,6 +114,14 @@ fun App() {
 
     val session = Store.session(ctx)
     val locked = session != null && now < session.end && Store.strict(ctx)
+
+    val applyPreset: (Preset) -> Unit = { pr ->
+        Store.applyPreset(ctx, pr)
+        Store.setStr(ctx, "preset_active", pr.name)
+        blocked = Store.blocked(ctx)
+        partial = Store.partial(ctx)
+        reload++
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -122,6 +142,18 @@ fun App() {
                 NavigationBarItem(
                     selected = tab == 2,
                     onClick = { tab = 2 },
+                    icon = { Icon(Icons.Filled.DateRange, null) },
+                    label = { Text("Limits") }
+                )
+                NavigationBarItem(
+                    selected = tab == 3,
+                    onClick = { tab = 3 },
+                    icon = { Icon(Icons.Filled.Person, null) },
+                    label = { Text("Group") }
+                )
+                NavigationBarItem(
+                    selected = tab == 4,
+                    onClick = { tab = 4 },
                     icon = { Icon(Icons.Filled.Star, null) },
                     label = { Text("Stats") }
                 )
@@ -129,17 +161,20 @@ fun App() {
         }
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            if (tab == 0) {
-                FocusScreen(now, svcOn, blocked.size, upd) { tab = 1 }
-            } else if (tab == 1) {
-                AppsScreen(
+            when (tab) {
+                0 -> key(reload) {
+                    FocusScreen(now, svcOn, blocked.size, upd, applyPreset) { tab = 1 }
+                }
+                1 -> AppsScreen(
                     blocked = blocked,
                     partial = partial,
                     locked = locked,
                     onToggle = { pkg ->
                         if (pkg in blocked) {
-                            blocked = blocked - pkg
-                            partial = partial - pkg
+                            if (!locked) {
+                                blocked = blocked - pkg
+                                partial = partial - pkg
+                            }
                         } else {
                             blocked = blocked + pkg
                             // Instagram / YouTube default to blocking just Reels / Shorts
@@ -149,15 +184,23 @@ fun App() {
                         Store.setPartial(ctx, partial)
                     },
                     onMode = { pkg, onlyPart ->
-                        partial = if (onlyPart) partial + pkg else partial - pkg
-                        Store.setPartial(ctx, partial)
+                        if (!locked) {
+                            partial = if (onlyPart) partial + pkg else partial - pkg
+                            Store.setPartial(ctx, partial)
+                        }
                     }
                 )
-            } else {
-                StatsScreen(now)
+                2 -> LimitsScreen(now)
+                3 -> GroupScreen()
+                else -> StatsScreen(now)
             }
         }
     }
+}
+
+private fun presetSummary(p: Preset): String {
+    val t = if (p.cycles) "${p.focus}m focus, ${p.brk}m break x ${p.rounds}" else "${p.single} min"
+    return "${p.blocked.size} apps · $t${if (p.strict) " · strict" else ""}"
 }
 
 @Composable
@@ -166,6 +209,7 @@ fun FocusScreen(
     svcOn: Boolean,
     blockedCount: Int,
     upd: UpdateState,
+    onApplyPreset: (Preset) -> Unit,
     goApps: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -175,10 +219,19 @@ fun FocusScreen(
     var breakMin by remember { mutableIntStateOf(Store.int(ctx, "break_min", 5)) }
     var rounds by remember { mutableIntStateOf(Store.int(ctx, "rounds", 4)) }
     var strict by remember { mutableStateOf(Store.strict(ctx)) }
+    var presets by remember { mutableStateOf(Store.presets(ctx)) }
+    var activeName by remember { mutableStateOf(Store.str(ctx, "preset_active", "")) }
+    var saveDialog by remember { mutableStateOf(false) }
+    var exitDialog by remember { mutableStateOf(false) }
 
     val session = Store.session(ctx)
     val cur = if (session != null && now < session.end) session.cur(now) else null
     val planMin = if (cycles) focusMin else single
+
+    fun snapshot(name: String) = Preset(
+        name, Store.blocked(ctx), Store.partial(ctx),
+        cycles, single, focusMin, breakMin, rounds, strict
+    )
 
     Column(
         Modifier
@@ -203,18 +256,52 @@ fun FocusScreen(
 
         if (cur == null || !strict) UpdateCard(upd)
 
-        if (!svcOn) {
+        SetupCard(svcOn)
+
+        if (cur == null) {
             Panel {
-                Text("One-time setup", fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Turn on FocusLock in Accessibility settings so it can detect when a blocked app opens.",
-                    color = Muted,
-                    fontSize = 14.sp
-                )
-                Spacer(Modifier.height(12.dp))
-                Pill("Open settings", true) {
-                    ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Presets", fontWeight = FontWeight.Bold)
+                    Pill("+ Save current", false) { saveDialog = true }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (presets.isEmpty()) {
+                    Text(
+                        "Save your apps and timer as a preset to reuse them in one tap.",
+                        color = Muted,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        presets.forEach { pr ->
+                            Pill(pr.name, pr.name == activeName) { onApplyPreset(pr) }
+                        }
+                    }
+                    val sel = presets.firstOrNull { it.name == activeName }
+                    if (sel != null) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(presetSummary(sel), color = Muted, fontSize = 13.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Pill("Update with current", false) {
+                                presets = presets.map { if (it.name == sel.name) snapshot(sel.name) else it }
+                                Store.savePresets(ctx, presets)
+                            }
+                            Pill("Delete", false) {
+                                presets = presets.filter { it.name != sel.name }
+                                Store.savePresets(ctx, presets)
+                                activeName = ""
+                                Store.setStr(ctx, "preset_active", "")
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))
@@ -326,7 +413,7 @@ fun FocusScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Strict mode", fontWeight = FontWeight.Bold)
                     Text(
-                        "No stopping, no extra breaks until it ends",
+                        "Locks stopping, extra breaks and FocusLock's settings pages until it ends",
                         color = Muted,
                         fontSize = 13.sp
                     )
@@ -352,7 +439,7 @@ fun FocusScreen(
                     }
                     !svcOn -> {
                         Toast.makeText(ctx, "Turn on FocusLock in Accessibility", Toast.LENGTH_LONG).show()
-                        ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     }
                     else -> {
                         Store.setStrict(ctx, strict)
@@ -362,6 +449,8 @@ fun FocusScreen(
             }
         } else if (strict) {
             Text("Strict mode is on. Locked until the session ends.", color = Muted)
+            Spacer(Modifier.height(12.dp))
+            Pill("Emergency exit", false) { exitDialog = true }
         } else {
             if (cur.phase.focus) {
                 Pill("☕  Take a $breakMin min break", false) { Store.insertBreak(ctx, breakMin) }
@@ -374,6 +463,47 @@ fun FocusScreen(
         Spacer(Modifier.height(28.dp))
         VersionRow(upd)
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (saveDialog) {
+        var name by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { saveDialog = false },
+            title = { Text("Name this preset") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(20) },
+                    singleLine = true,
+                    placeholder = { Text("Study, Gym, Sleep...") }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = name.isNotBlank(),
+                    onClick = {
+                        val n = name.trim()
+                        presets = (presets.filter { it.name != n } + snapshot(n)).takeLast(10)
+                        Store.savePresets(ctx, presets)
+                        activeName = n
+                        Store.setStr(ctx, "preset_active", n)
+                        saveDialog = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { saveDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (exitDialog) {
+        EmergencyExitDialog(
+            onDismiss = { exitDialog = false },
+            onConfirm = { why ->
+                Store.recordEmergency(ctx, why)
+                Store.stop(ctx)
+                exitDialog = false
+            }
+        )
     }
 }
 
@@ -394,7 +524,7 @@ fun AppsScreen(
         Spacer(Modifier.height(16.dp))
         Text("Apps", fontSize = 34.sp, fontWeight = FontWeight.Bold)
         Text(
-            if (locked) "Locked while a strict session is running."
+            if (locked) "Strict session: you can add apps, but not remove them."
             else "${blocked.size} selected to block",
             color = Muted
         )
@@ -433,7 +563,7 @@ fun AppsScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable(enabled = !locked) { onToggle(app.pkg) }
+                                .clickable(enabled = !(locked && checked)) { onToggle(app.pkg) }
                                 .padding(vertical = 10.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -444,7 +574,7 @@ fun AppsScreen(
                             )
                             Spacer(Modifier.width(14.dp))
                             Text(app.name, Modifier.weight(1f), fontSize = 16.sp)
-                            Switch(checked = checked, onCheckedChange = null, enabled = !locked)
+                            Switch(checked = checked, onCheckedChange = null, enabled = !(locked && checked))
                         }
                         if (checked && rule != null) {
                             Row(

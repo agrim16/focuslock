@@ -18,7 +18,8 @@ data class StatsData(
     val sessionsTotal: Int,
     val attemptsToday: Int,
     val attemptsTotal: Int,
-    val topApps: List<Pair<String, Int>>
+    val topApps: List<Pair<String, Int>>,
+    val exits: List<Pair<Long, String>>
 )
 
 fun dateKey(d: LocalDate): Int = d.year * 10000 + d.monthValue * 100 + d.dayOfMonth
@@ -39,9 +40,21 @@ fun computeStats(c: Context): StatsData {
     val perApp = HashMap<String, Int>()
     var sessionsTotal = 0
     var attemptsTotal = 0
+    val exits = ArrayList<Pair<Long, String>>()
 
     for ((k, v) in raw) {
         when {
+            k == "ex_log" -> {
+                if (v is String) {
+                    for (line in v.split('\n')) {
+                        val idx = line.indexOf('|')
+                        if (idx > 0) {
+                            val ms = line.substring(0, idx).toLongOrNull()
+                            if (ms != null) exits.add(ms to line.substring(idx + 1))
+                        }
+                    }
+                }
+            }
             k.startsWith("f_") -> {
                 val day = k.substring(2).toIntOrNull()
                 if (day != null && v is Long) focus[day] = v
@@ -112,6 +125,7 @@ fun computeStats(c: Context): StatsData {
         sessionsTotal = sessionsTotal,
         attemptsToday = attemptsByDay[dateKey(today)] ?: 0,
         attemptsTotal = attemptsTotal,
-        topApps = perApp.entries.sortedByDescending { it.value }.take(3).map { it.key to it.value }
+        topApps = perApp.entries.sortedByDescending { it.value }.take(3).map { it.key to it.value },
+        exits = exits.sortedBy { it.first }
     )
 }

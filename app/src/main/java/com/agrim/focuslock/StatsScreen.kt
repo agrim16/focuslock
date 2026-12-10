@@ -1,6 +1,9 @@
 package com.agrim.focuslock
 
 import android.content.Context
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,7 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private fun appLabel(c: Context, pkg: String): String = try {
+fun appLabel(c: Context, pkg: String): String = try {
     c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString()
 } catch (e: Exception) {
     pkg
@@ -195,6 +198,8 @@ fun StatsScreen(now: Long) {
         }
         Spacer(Modifier.height(12.dp))
 
+        UsageSections()
+
         // Most blocked apps
         Panel {
             Text("Most blocked", fontWeight = FontWeight.Bold)
@@ -214,6 +219,24 @@ fun StatsScreen(now: Long) {
                 }
             }
         }
+        if (data.exits.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Panel {
+                Text("Emergency exits", fontWeight = FontWeight.Bold)
+                Text("${data.exits.size} total. Your latest reasons:", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp))
+                data.exits.takeLast(3).reversed().forEach { (ms, why) ->
+                    Text(
+                        "${fmtShort(ms)} · $why",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 3.dp)
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
+
+private fun fmtShort(ms: Long): String =
+    DateTimeFormatter.ofPattern("MMM d").format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))

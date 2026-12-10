@@ -11,9 +11,21 @@ class BlockerService : AccessibilityService() {
 
     private var lastScan = 0L
     private var lastAct = 0L
+    private var lastProtect = 0L
     private var strikes = 0
     private var strikeStart = 0L
     private val lastAttempt = HashMap<String, Long>()
+    private val lastLimitCheck = HashMap<String, Long>()
+    private var limitsCache: Map<String, Int> = emptyMap()
+    private var limitsAt = 0L
+
+    // Screens that could be used to switch FocusLock off or uninstall it.
+    private val protectedPkgs = setOf(
+        "com.android.settings",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.samsung.android.packageinstaller"
+    )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -23,24 +35,103 @@ class BlockerService : AccessibilityService() {
         ) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
-        if (pkg !in Store.blocked(this)) return
-        if (!Store.blockingNow(this)) return
 
+        if (pkg in protectedPkgs && Store.strictLocked(this)) protectCheck()
+        if (sessionCheck(pkg, type)) return
+        limitCheck(pkg, type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+    }
+
+    // ---------- focus sessions ----------
+
+    /** Returns true when the whole app is blocked by the running focus session. */
+    private fun sessionCheck(pkg: String, type: Int): Boolean {
+        if (pkg !in Store.blocked(this)) return false
+        if (!Store.blockingNow(this)) return false
         val rule = Rules.forPkg(pkg)
         if (rule != null && pkg in Store.partial(this)) {
             partialCheck(rule)
-        } else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return false
+        }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             noteAttempt(pkg)
-            val i = Intent(this, BlockActivity::class.java)
-                .addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_NO_ANIMATION
-                )
-                .putExtra("pkg", pkg)
-            startActivity(i)
+            showBlock(pkg, "focus", 0)
+        }
+        return true
+    }
+
+    private fun showBlock(pkg: String, kind: String, limitMin: Int) {
+        val i = Intent(this, BlockActivity::class.java)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
+            .putExtra("pkg", pkg)
+            .putExtra("kind", kind)
+            .putExtra("limit_min", limitMin)
+        startActivity(i)
+    }
+
+    // ---------- daily limits ----------
+
+    private fun limitFor(pkg: String): Int? {
+        val now = SystemClock.uptimeMillis()
+        if (limitsAt == 0L || now - limitsAt > 2000) {
+            limitsCache = Store.limits(this)
+            limitsAt = now
+        }
+        return limitsCache[pkg]
+    }
+
+    private fun limitCheck(pkg: String, force: Boolean) {
+        val lim = limitFor(pkg) ?: return
+        val now = SystemClock.uptimeMillis()
+        val last = lastLimitCheck[pkg]
+        if (!force && last != null && now - last < 4000) return
+        if (!Usage.hasAccess(this)) return
+        lastLimitCheck[pkg] = now
+        if (Usage.todayMs(this, pkg) >= lim * 60_000L) {
+            noteAttempt(pkg)
+            showBlock(pkg, "limit", lim)
         }
     }
+
+    // ---------- strict mode protection ----------
+
+    private fun protectCheck() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastProtect < 400) return
+        lastProtect = now
+        val root = rootInActiveWindow ?: return
+        val hit = try {
+            val rp = root.packageName?.toString()
+            rp != null && rp in protectedPkgs && containsText(root, "focuslock", 0)
+        } finally {
+            root.recycle()
+        }
+        if (hit) {
+            Toast.makeText(this, "Locked during strict focus", Toast.LENGTH_SHORT).show()
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+    }
+
+    private fun containsText(node: AccessibilityNodeInfo?, needle: String, depth: Int): Boolean {
+        if (node == null || depth > 30) return false
+        val t = node.text?.toString()
+        val d = node.contentDescription?.toString()
+        if ((t != null && t.contains(needle, ignoreCase = true)) ||
+            (d != null && d.contains(needle, ignoreCase = true))
+        ) return true
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val hit = containsText(child, needle, depth + 1)
+            child.recycle()
+            if (hit) return true
+        }
+        return false
+    }
+
+    // ---------- shared ----------
 
     /** Counts a blocked try, at most once every 3 seconds per app. */
     private fun noteAttempt(pkg: String) {

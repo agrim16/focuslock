@@ -1,11 +1,25 @@
 package com.agrim.focuslock
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
 data class Phase(val focus: Boolean, val ms: Long, val round: Int)
+
+data class Preset(
+    val name: String,
+    val blocked: Set<String>,
+    val partial: Set<String>,
+    val cycles: Boolean,
+    val single: Int,
+    val focus: Int,
+    val brk: Int,
+    val rounds: Int,
+    val strict: Boolean
+)
 
 data class Session(val start: Long, val phases: List<Phase>) {
     val end: Long get() = start + phases.sumOf { it.ms }
@@ -192,4 +206,107 @@ object Store {
     }
 
     fun statsMap(c: Context): Map<String, Any?> = stats(c).all
+
+    // ---------------- misc settings ----------------
+
+    fun str(c: Context, key: String, def: String): String = p(c).getString(key, def) ?: def
+    fun setStr(c: Context, key: String, v: String) { p(c).edit().putString(key, v).apply() }
+
+    // ---------------- strict mode ----------------
+
+    fun strictLocked(c: Context): Boolean {
+        val s = session(c) ?: return false
+        return strict(c) && System.currentTimeMillis() < s.end
+    }
+
+    fun recordEmergency(c: Context, reason: String) {
+        val sp = stats(c)
+        val clean = reason.replace('|', ' ').replace('\n', ' ').trim()
+        val old = sp.getString("ex_log", "") ?: ""
+        val lines = (old.split('\n').filter { it.isNotBlank() } + "${System.currentTimeMillis()}|$clean").takeLast(20)
+        sp.edit().putString("ex_log", lines.joinToString("\n")).apply()
+    }
+
+    // ---------------- presets ----------------
+
+    private fun strSet(a: JSONArray?): Set<String> {
+        if (a == null) return emptySet()
+        val out = HashSet<String>()
+        for (i in 0 until a.length()) out.add(a.getString(i))
+        return out
+    }
+
+    fun presets(c: Context): List<Preset> {
+        val s = p(c).getString("presets", "") ?: ""
+        if (s.isEmpty()) return emptyList()
+        return try {
+            val arr = JSONArray(s)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Preset(
+                    name = o.getString("name"),
+                    blocked = strSet(o.optJSONArray("blocked")),
+                    partial = strSet(o.optJSONArray("partial")),
+                    cycles = o.optBoolean("cycles", false),
+                    single = o.optInt("single", 45),
+                    focus = o.optInt("focus", 25),
+                    brk = o.optInt("brk", 5),
+                    rounds = o.optInt("rounds", 4),
+                    strict = o.optBoolean("strict", false)
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun savePresets(c: Context, list: List<Preset>) {
+        val arr = JSONArray()
+        for (pr in list) {
+            arr.put(
+                JSONObject()
+                    .put("name", pr.name)
+                    .put("blocked", JSONArray(pr.blocked.toList()))
+                    .put("partial", JSONArray(pr.partial.toList()))
+                    .put("cycles", pr.cycles)
+                    .put("single", pr.single)
+                    .put("focus", pr.focus)
+                    .put("brk", pr.brk)
+                    .put("rounds", pr.rounds)
+                    .put("strict", pr.strict)
+            )
+        }
+        p(c).edit().putString("presets", arr.toString()).apply()
+    }
+
+    fun applyPreset(c: Context, pr: Preset) {
+        setBlocked(c, pr.blocked)
+        setPartial(c, pr.partial)
+        setInt(c, "mode", if (pr.cycles) 1 else 0)
+        setInt(c, "single_min", pr.single)
+        setInt(c, "focus_min", pr.focus)
+        setInt(c, "break_min", pr.brk)
+        setInt(c, "rounds", pr.rounds)
+        setStrict(c, pr.strict)
+    }
+
+    // ---------------- daily limits ----------------
+
+    fun limits(c: Context): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        for (s in getSet(c, "limits")) {
+            val i = s.lastIndexOf('|')
+            if (i > 0) {
+                val m = s.substring(i + 1).toIntOrNull()
+                if (m != null) out[s.substring(0, i)] = m
+            }
+        }
+        return out
+    }
+
+    fun setLimit(c: Context, pkg: String, minutes: Int?) {
+        val m = limits(c).toMutableMap()
+        if (minutes == null) m.remove(pkg) else m[pkg] = minutes
+        putSet(c, "limits", m.map { "${it.key}|${it.value}" }.toSet())
+    }
 }

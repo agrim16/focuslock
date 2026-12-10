@@ -32,11 +32,14 @@ val Track = Color(0xFF232836)
 val Accent = Color(0xFF7C6CFF)
 val Accent2 = Color(0xFF3DDBC8)
 val Green = Color(0xFF6EE7A0)
+val Warn = Color(0xFFFF6B6B)
+val Amber = Color(0xFFFFB74D)
 val Muted = Color(0xFF8B93A5)
 val TextHi = Color(0xFFF2F4F8)
 
 val FocusColors = listOf(Accent, Accent2)
 val BreakColors = listOf(Accent2, Green)
+val LimitColors = listOf(Warn, Amber)
 
 @Composable
 fun FocusTheme(content: @Composable () -> Unit) {
