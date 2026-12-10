@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "1081658212563",
+    "firebase_url": "https://focuslock-416f7-default-rtdb.firebaseio.com",
+    "project_id": "focuslock-416f7",
+    "storage_bucket": "focuslock-416f7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1081658212563:android:a307fe9be6fe9d440c9426",
+        "android_client_info": {
+          "package_name": "com.agrim.focuslock"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1081658212563-02p0ap2q9s105p2fq6rfgohttpm1mrkg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.agrim.focuslock",
+            "certificate_hash": "f48a145ed93fc0aeb387468faa3487acda7f8476"
+          }
+        },
+        {
+          "client_id": "1081658212563-3ubjh5rn878p5gcitqobu4vej6bng1mm.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCR1EAFaQEisxesYtc4gj6oxGOuXnIw0x8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1081658212563-3ubjh5rn878p5gcitqobu4vej6bng1mm.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

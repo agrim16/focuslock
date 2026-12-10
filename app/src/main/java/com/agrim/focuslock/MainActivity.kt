@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        setContent { FocusTheme { App() } }
+        setContent { FocusTheme { AuthGate { App() } } }
     }
 }
 

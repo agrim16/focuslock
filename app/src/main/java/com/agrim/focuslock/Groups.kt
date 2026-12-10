@@ -1,6 +1,9 @@
 package com.agrim.focuslock
 
 import android.content.Context
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.auth.FirebaseAuth
+import java.net.URLEncoder
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -40,7 +43,10 @@ object Groups {
     private fun http(method: String, path: String, body: String? = null): String? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = URL("${base()}/$path.json").openConnection() as HttpURLConnection
+            val user = FirebaseAuth.getInstance().currentUser ?: return null
+            val token = Tasks.await(user.getIdToken(false)).token ?: return null
+            val authQuery = URLEncoder.encode(token, "UTF-8")
+            conn = URL("${base()}/$path.json?auth=$authQuery").openConnection() as HttpURLConnection
             conn.requestMethod = method
             conn.connectTimeout = 10_000
             conn.readTimeout = 10_000
@@ -68,12 +74,7 @@ object Groups {
     fun setName(c: Context, n: String) = Store.setStr(c, "display_name", n.trim().take(20))
 
     fun uid(c: Context): String {
-        var u = Store.str(c, "uid", "")
-        if (u.isEmpty()) {
-            u = UUID.randomUUID().toString().replace("-", "").take(20)
-            Store.setStr(c, "uid", u)
-        }
-        return u
+        return FirebaseAuth.getInstance().currentUser?.uid ?: ""
     }
 
     private fun randomCode(): String {
