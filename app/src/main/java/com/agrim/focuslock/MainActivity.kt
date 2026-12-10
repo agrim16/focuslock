@@ -97,7 +97,10 @@ fun App() {
     LaunchedEffect(Unit) {
         while (true) {
             withContext(Dispatchers.IO) {
-                if (Groups.configured && Groups.inGroup(ctx)) Groups.syncSelf(ctx)
+                if (Groups.configured) {
+                    PersonalStats.syncSelf(ctx)
+                    if (Groups.inGroup(ctx)) Groups.syncSelf(ctx)
+                }
             }
             delay(60_000)
         }
