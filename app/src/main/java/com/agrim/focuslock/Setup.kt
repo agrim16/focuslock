@@ -42,7 +42,7 @@ private fun restrictedSettingsMayApply(): Boolean = Build.VERSION.SDK_INT >= 33
 fun SetupCard(svcOn: Boolean) {
     val ctx = LocalContext.current
     var usageOk by remember { mutableStateOf(Usage.hasAccess(ctx)) }
-    var page by remember { mutableIntStateOf(-1) } // -1 = card, 0..3 = wizard pages
+    var page by remember { mutableIntStateOf(-1) } // -1 = card, 0..4 = wizard pages
     var restrictedStep by remember { mutableStateOf(restrictedSettingsMayApply()) }
     var setupHidden by remember { mutableStateOf(Store.int(ctx, "setup_dismissed", 0) == 1) }
 
@@ -68,10 +68,9 @@ fun SetupCard(svcOn: Boolean) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill("Get started", true) {
                 page = when {
-                    restrictedStep && !svcOn -> 0
-                    !svcOn ->  if (restrictedStep) 1 else 0
-                    !usageOk -> if (restrictedStep) 2 else 1
-                    else -> if (restrictedStep) 3 else 2
+                    !svcOn -> 0
+                    !usageOk -> if (restrictedStep) 3 else 1
+                    else -> if (restrictedStep) 4 else 2
                 }
             }
             Pill("I'll do this later", false) {
@@ -83,7 +82,7 @@ fun SetupCard(svcOn: Boolean) {
 
     if (page >= 0) {
         val currentPage = page
-        val totalPages = if (restrictedStep) 4 else 3
+        val totalPages = if (restrictedStep) 5 else 3
         val title: String
         val explanation: String
         val settingLabel: String
@@ -93,38 +92,46 @@ fun SetupCard(svcOn: Boolean) {
 
         when {
             restrictedStep && currentPage == 0 -> {
-                title = "Step 1 · Allow restricted settings"
-                explanation = "Some Android 13+ phones block Accessibility for apps installed from an APK. If Android shows a “Restricted setting” warning, open FocusLock's App info, tap the ⋮ menu, choose “Allow restricted settings”, then return here. This is an Android safety step; FocusLock cannot switch it on for you."
-                settingLabel = "Open FocusLock App info"
-                openSetting = { openAppInfo(ctx) }
-                done = svcOn // Accessibility becoming enabled is the practical confirmation.
-                stepNumber = 1
-            }
-            (restrictedStep && currentPage == 1) || (!restrictedStep && currentPage == 0) -> {
-                title = "Accessibility permission"
-                explanation = "Accessibility lets FocusLock notice when you open an app you chose to block, then show the blocking screen. FocusLock uses this service for app-blocking behavior; it does not need to read your messages or type on your behalf. Turn on FocusLock in the installed-services list. If Android displays a restricted-settings warning, complete the previous page first."
+                title = "Step 1 · Check Accessibility"
+                explanation = "First, open Accessibility settings and find FocusLock under Installed apps (or Installed services). Try to turn it on. If Android says Restricted setting or blocks the switch, continue to Step 2."
                 settingLabel = "Open Accessibility settings"
                 openSetting = { safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
                 done = svcOn
-                stepNumber = if (restrictedStep) 2 else 1
+                stepNumber = 1
             }
-            (restrictedStep && currentPage == 2) || (!restrictedStep && currentPage == 1) -> {
+            restrictedStep && currentPage == 1 -> {
+                title = "Step 2 · Allow restricted settings"
+                explanation = "Open FocusLock's App info. Tap the ⋮ menu in the top-right corner, then choose Allow restricted settings. This is an Android safety step; FocusLock cannot enable it for you."
+                settingLabel = "Open FocusLock App info"
+                openSetting = { openAppInfo(ctx) }
+                done = svcOn
+                stepNumber = 2
+            }
+            (restrictedStep && currentPage == 2) || (!restrictedStep && currentPage == 0) -> {
+                title = "Enable Accessibility"
+                explanation = "Now return to Settings → Accessibility → Installed apps (or Installed services) → FocusLock, and turn it on. Accessibility lets FocusLock detect when you open an app you chose to block."
+                settingLabel = "Open Accessibility settings"
+                openSetting = { safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                done = svcOn
+                stepNumber = if (restrictedStep) 3 else 1
+            }
+            (restrictedStep && currentPage == 3) || (!restrictedStep && currentPage == 1) -> {
                 title = "Usage access"
-                explanation = "Usage access lets FocusLock read app-usage totals so daily limits and app-time statistics can work. Android keeps this permission in a separate settings page. Find FocusLock and allow usage access."
+                explanation = "Usage access lets FocusLock read app-usage totals so daily limits and app-time statistics can work. Find FocusLock and allow usage access."
                 settingLabel = "Open Usage access settings"
                 openSetting = { Usage.openSettings(ctx) }
                 done = usageOk
-                stepNumber = if (restrictedStep) 3 else 2
+                stepNumber = if (restrictedStep) 4 else 2
             }
             else -> {
                 title = "Battery settings (optional)"
-                explanation = "Some phone brands may pause background apps to save battery. If you notice blocking stops after the phone has been idle, check FocusLock's battery usage and choose an unrestricted or non-optimised option if your phone offers one. This step is optional and does not block you from using FocusLock."
+                explanation = "Some phone brands may pause background apps to save battery. If blocking stops after the phone has been idle, check FocusLock's battery usage. This step is optional."
                 settingLabel = "Open battery settings"
                 openSetting = {
                     safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
                 }
                 done = true
-                stepNumber = if (restrictedStep) 4 else 3
+                stepNumber = if (restrictedStep) 5 else 3
             }
         }
 
