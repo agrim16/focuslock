@@ -3,3 +3,11 @@ build/
 local.properties
 *.apk
 .idea/
+
+# Website generated and local files
+focuslock-web/node_modules/
+focuslock-web/dist/
+focuslock-web/.firebase/
+focuslock-web/.env
+focuslock-web/.env.*
+!focuslock-web/.env.example
