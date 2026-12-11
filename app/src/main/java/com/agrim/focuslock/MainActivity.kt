@@ -160,6 +160,12 @@ fun App() {
                     icon = { Icon(Icons.Filled.Star, null) },
                     label = { Text("Stats") }
                 )
+                NavigationBarItem(
+                    selected = tab == 5,
+                    onClick = { tab = 5 },
+                    icon = { Icon(Icons.Filled.Person, null) },
+                    label = { Text("Profile") }
+                )
             }
         }
     ) { pad ->
@@ -195,7 +201,8 @@ fun App() {
                 )
                 2 -> LimitsScreen(now)
                 3 -> GroupScreen()
-                else -> StatsScreen(now)
+                4 -> StatsScreen(now)
+                else -> ProfileScreen()
             }
         }
     }
