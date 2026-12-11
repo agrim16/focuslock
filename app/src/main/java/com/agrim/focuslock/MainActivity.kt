@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        StatsSyncScheduler.schedule(this)
         setContent { FocusTheme { AuthGate { App() } } }
     }
 }
@@ -97,10 +98,9 @@ fun App() {
     LaunchedEffect(Unit) {
         while (true) {
             withContext(Dispatchers.IO) {
-                if (Groups.configured) {
-                    PersonalStats.syncSelf(ctx)
-                    if (Groups.inGroup(ctx)) Groups.syncSelf(ctx)
-                }
+                // Personal stats sync must not depend on whether the user configured a group.
+                PersonalStats.syncSelf(ctx)
+                if (Groups.configured && Groups.inGroup(ctx)) Groups.syncSelf(ctx)
             }
             delay(60_000)
         }

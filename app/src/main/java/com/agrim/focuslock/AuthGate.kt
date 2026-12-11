@@ -57,6 +57,8 @@ fun AuthGate(content: @Composable () -> Unit) {
                 loading = false
                 if (!signIn.isSuccessful) {
                     error = signIn.exception?.localizedMessage ?: "Google sign-in failed."
+                } else {
+                    StatsSyncScheduler.schedule(context)
                 }
             }
         } catch (e: Exception) {
